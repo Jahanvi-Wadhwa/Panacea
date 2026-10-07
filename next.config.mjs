@@ -1,8 +1,5 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  typescript: {
-    ignoreBuildErrors: true,
-  },
   images: {
     unoptimized: true,
   },
@@ -16,7 +13,7 @@ const nextConfig = {
           { key: 'Strict-Transport-Security', value: 'max-age=63072000' },
           {
             key: 'Permissions-Policy',
-            value: 'microphone=(), geolocation=(), camera=()',
+            value: 'microphone=(), geolocation=(), camera=(self)',
           },
         ],
       },
