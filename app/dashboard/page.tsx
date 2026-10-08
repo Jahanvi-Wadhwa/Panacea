@@ -45,9 +45,10 @@ export default async function DashboardPage() {
                   Dashboard
                 </a>
 
-                <span className="block rounded-md px-3 py-2.5 text-sm text-muted-foreground">
+                <a  href="/medicines"
+                className="block rounded-md px-3 py-2.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
                   Medicines
-                </span>
+                </a>
 
                 <span className="block rounded-md px-3 py-2.5 text-sm text-muted-foreground">
                   Schedule

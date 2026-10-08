@@ -20,6 +20,19 @@ type Schedule = {
   enabled: boolean;
 };
 
+const timeCountForFrequency = (frequency: string) => {
+  switch (frequency) {
+    case "Twice a day":
+      return 2;
+    case "Three times a day":
+      return 3;
+    case "Four times a day":
+      return 4;
+    default:
+      return 1;
+  }
+};
+
 export default function MedicineSchedulePage() {
   const params = useParams<{ id: string }>();
   const medicineId = params.id;
@@ -29,7 +42,7 @@ export default function MedicineSchedulePage() {
   const [medicine, setMedicine] = useState<Medicine | null>(null);
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const [dose, setDose] = useState("");
-  const [time, setTime] = useState("");
+  const [times, setTimes] = useState<string[]>([""]);
   const [frequency, setFrequency] = useState("Once a day");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -85,14 +98,37 @@ export default function MedicineSchedulePage() {
       if (existing) {
         setSchedule(existing);
         setDose(existing.dose);
-        setTime(existing.time.slice(0, 5));
         setFrequency(existing.frequency);
         setStartDate(existing.start_date);
         setEndDate(existing.end_date ?? "");
         setEnabled(existing.enabled);
+
+        const { data: scheduleTimeRows, error: scheduleTimesError } =
+          await supabase
+            .from("schedule_times")
+            .select("id, time")
+            .eq("schedule_id", existing.id)
+            .order("time", { ascending: true });
+
+        if (scheduleTimesError) {
+          setError("Unable to load the medication times.");
+          setLoading(false);
+          return;
+        }
+
+        if (scheduleTimeRows && scheduleTimeRows.length > 0) {
+          setTimes(
+            scheduleTimeRows.map((row) => row.time.slice(0, 5))
+          );
+        } else {
+          // Backward compatibility with schedules created before
+          // schedule_times was introduced.
+          setTimes([existing.time.slice(0, 5)]);
+        }
       } else {
         setSchedule(null);
         setStartDate(new Date().toISOString().slice(0, 10));
+        setTimes([""]);
       }
 
       setLoading(false);
@@ -100,6 +136,31 @@ export default function MedicineSchedulePage() {
 
     void load();
   }, [medicineId, router, supabase]);
+
+  function handleFrequencyChange(newFrequency: string) {
+    const requiredCount = timeCountForFrequency(newFrequency);
+
+    setFrequency(newFrequency);
+
+    setTimes((currentTimes) => {
+      if (currentTimes.length >= requiredCount) {
+        return currentTimes.slice(0, requiredCount);
+      }
+
+      return [
+        ...currentTimes,
+        ...Array(requiredCount - currentTimes.length).fill(""),
+      ];
+    });
+  }
+
+  function updateTime(index: number, value: string) {
+    setTimes((currentTimes) =>
+      currentTimes.map((time, timeIndex) =>
+        timeIndex === index ? value : time
+      )
+    );
+  }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -115,8 +176,18 @@ export default function MedicineSchedulePage() {
       return;
     }
 
-    if (!dose.trim() || !time || !frequency || !startDate) {
-      setError("Please fill in dose, time, frequency, and start date.");
+    const requiredTimeCount = timeCountForFrequency(frequency);
+
+    if (
+      !dose.trim() ||
+      !frequency ||
+      !startDate ||
+      times.length !== requiredTimeCount ||
+      times.some((time) => !time)
+    ) {
+      setError(
+        "Please fill in the dose, all dose times, frequency, and start date."
+      );
       setSaving(false);
       return;
     }
@@ -131,13 +202,15 @@ export default function MedicineSchedulePage() {
       medicine_id: medicineId,
       user_id: user.id,
       dose: dose.trim(),
-      time,
+      // Keep the original column populated for backward compatibility.
+      time: times[0],
       frequency,
       start_date: startDate,
       end_date: endDate || null,
       enabled,
     };
 
+    let savedScheduleId = schedule?.id ?? null;
     let saveError = null;
 
     if (schedule) {
@@ -146,20 +219,62 @@ export default function MedicineSchedulePage() {
         .update(payload)
         .eq("id", schedule.id)
         .eq("medicine_id", medicineId)
-        .eq("user_id", user.id);
+        .eq("user_id", user.id)
+        .select("id")
+        .single();
 
       saveError = result.error;
+
+      if (!saveError && result.data) {
+        savedScheduleId = result.data.id;
+      }
     } else {
-      const result = await supabase.from("schedules").insert(payload);
+      const result = await supabase
+        .from("schedules")
+        .insert(payload)
+        .select("id")
+        .single();
+
       saveError = result.error;
+
+      if (!saveError && result.data) {
+        savedScheduleId = result.data.id;
+      }
     }
 
-    if (saveError) {
+    if (saveError || !savedScheduleId) {
       setError(
-        saveError.code === "23505"
+        saveError?.code === "23505"
           ? "This medicine already has a schedule. Please edit the existing schedule instead of creating another one."
           : "Unable to save the schedule. Please try again."
       );
+      setSaving(false);
+      return;
+    }
+
+    // Replace the medicine's schedule times with the current values.
+    const { error: deleteTimesError } = await supabase
+      .from("schedule_times")
+      .delete()
+      .eq("schedule_id", savedScheduleId);
+
+    if (deleteTimesError) {
+      setError("Unable to update the medication times. Please try again.");
+      setSaving(false);
+      return;
+    }
+
+    const { error: insertTimesError } = await supabase
+      .from("schedule_times")
+      .insert(
+        times.map((time) => ({
+          schedule_id: savedScheduleId,
+          time,
+        }))
+      );
+
+    if (insertTimesError) {
+      setError("Unable to save the medication times. Please try again.");
       setSaving(false);
       return;
     }
@@ -182,7 +297,9 @@ export default function MedicineSchedulePage() {
     return (
       <main className="min-h-screen bg-[#f7f5f0] px-6 py-10 text-[#252525]">
         <div className="mx-auto max-w-2xl">
-          <p className="text-sm text-red-700">{error || "Medicine not found."}</p>
+          <p className="text-sm text-red-700">
+            {error || "Medicine not found."}
+          </p>
         </div>
       </main>
     );
@@ -203,9 +320,7 @@ export default function MedicineSchedulePage() {
           <h1 className="text-4xl font-semibold tracking-tight">
             {schedule ? "Edit schedule" : "Create schedule"}
           </h1>
-          <p className="mt-2 text-[#55534e]">
-            {medicine.name}
-          </p>
+          <p className="mt-2 text-[#55534e]">{medicine.name}</p>
         </header>
 
         <form
@@ -216,6 +331,7 @@ export default function MedicineSchedulePage() {
             <label className="text-sm font-medium" htmlFor="dose">
               Dose
             </label>
+
             <input
               id="dose"
               value={dose}
@@ -226,26 +342,16 @@ export default function MedicineSchedulePage() {
           </div>
 
           <div className="mt-5">
-            <label className="text-sm font-medium" htmlFor="time">
-              Dose time
-            </label>
-            <input
-              id="time"
-              type="time"
-              value={time}
-              onChange={(event) => setTime(event.target.value)}
-              className="mt-2 min-h-11 w-full border border-[#d8d5ce] bg-white px-3 text-sm outline-none focus:border-[#8c9180]"
-            />
-          </div>
-
-          <div className="mt-5">
             <label className="text-sm font-medium" htmlFor="frequency">
               Frequency
             </label>
+
             <select
               id="frequency"
               value={frequency}
-              onChange={(event) => setFrequency(event.target.value)}
+              onChange={(event) =>
+                handleFrequencyChange(event.target.value)
+              }
               className="mt-2 min-h-11 w-full border border-[#d8d5ce] bg-white px-3 text-sm outline-none focus:border-[#8c9180]"
             >
               <option>Once a day</option>
@@ -258,11 +364,42 @@ export default function MedicineSchedulePage() {
             </select>
           </div>
 
+          <div className="mt-5">
+            <p className="text-sm font-medium">Dose time</p>
+
+            <div className="mt-2 space-y-3">
+              {times.map((time, index) => (
+                <div key={index}>
+                  <label
+                    className="mb-1 block text-xs text-[#77746d]"
+                    htmlFor={`time-${index}`}
+                  >
+                    {times.length > 1 ? `Dose ${index + 1}` : "Time"}
+                  </label>
+
+                  <input
+                    id={`time-${index}`}
+                    type="time"
+                    value={time}
+                    onChange={(event) =>
+                      updateTime(index, event.target.value)
+                    }
+                    className="min-h-11 w-full border border-[#d8d5ce] bg-white px-3 text-sm outline-none focus:border-[#8c9180]"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
           <div className="mt-5 grid gap-5 sm:grid-cols-2">
             <div>
-              <label className="text-sm font-medium" htmlFor="startDate">
+              <label
+                className="text-sm font-medium"
+                htmlFor="startDate"
+              >
                 Start date
               </label>
+
               <input
                 id="startDate"
                 type="date"
@@ -276,6 +413,7 @@ export default function MedicineSchedulePage() {
               <label className="text-sm font-medium" htmlFor="endDate">
                 End date
               </label>
+
               <input
                 id="endDate"
                 type="date"
