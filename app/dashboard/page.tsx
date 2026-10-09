@@ -1,7 +1,8 @@
-
+import { PushNotificationSettings } from "@/components/notifications/push-notification-settings";
+import { MissedDoseSync } from "@/components/dashboard/missed-dose-sync";
+import { DoseTracker } from "@/components/dashboard/dose-tracker";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-
 import { LogoutButton } from "@/components/auth/logout-button";
 import { Wordmark } from "@/components/brand/wordmark";
 import { createClient } from "@/lib/supabase/server";
@@ -26,6 +27,29 @@ type Schedule = {
   schedule_times: { id: string; time: string }[];
 };
 
+type DoseLog = {
+  id: string;
+  schedule_id: string;
+  scheduled_time: string;
+  status: string;
+  taken_at: string | null;
+};
+
+function getIndiaDateString(date: Date) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+function getIndiaScheduledTimestamp(date: string, time: string) {
+  return new Date(
+    `${date}T${time.slice(0, 5)}:00+05:30`
+  ).toISOString();
+}
+
 function formatTime(value: string) {
   const [hours, minutes] = value.slice(0, 5).split(":").map(Number);
   const date = new Date();
@@ -34,14 +58,20 @@ function formatTime(value: string) {
   return date.toLocaleTimeString("en-IN", {
     hour: "numeric",
     minute: "2-digit",
+    timeZone: "Asia/Kolkata",
   });
 }
 
-function getLocalDateString(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+function formatDate(date: string) {
+  return new Date(`${date}T12:00:00+05:30`).toLocaleDateString(
+    "en-IN",
+    {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+      timeZone: "Asia/Kolkata",
+    }
+  );
 }
 
 export default async function DashboardPage() {
@@ -53,15 +83,20 @@ export default async function DashboardPage() {
 
   if (!user) redirect("/sign-in");
 
-  const today = getLocalDateString(new Date());
-  const fiveDaysFromNow = new Date();
-  fiveDaysFromNow.setDate(fiveDaysFromNow.getDate() + 5);
-  const expiryLimit = getLocalDateString(fiveDaysFromNow);
+  const now = new Date();
+  const today = getIndiaDateString(now);
+
+  const fiveDaysFromNow = new Date(
+    `${today}T12:00:00+05:30`
+  );
+  fiveDaysFromNow.setUTCDate(fiveDaysFromNow.getUTCDate() + 5);
+  const expiryLimit = getIndiaDateString(fiveDaysFromNow);
 
   const [
     { data: profile },
     { data: medicinesData, error: medicinesError },
     { data: schedulesData, error: schedulesError },
+    { data: doseLogsData, error: doseLogsError },
   ] = await Promise.all([
     supabase
       .from("profiles")
@@ -85,12 +120,19 @@ export default async function DashboardPage() {
       .eq("enabled", true)
       .lte("start_date", today)
       .order("created_at", { ascending: false }),
+
+    supabase
+      .from("dose_logs")
+      .select("id, schedule_id, scheduled_time, status, taken_at")
+      .eq("user_id", user.id)
+      .order("scheduled_time", { ascending: false }),
   ]);
 
   const displayName = profile?.full_name?.trim() || "there";
   const displayEmail = profile?.email || user.email || "your account";
 
   const medicines = (medicinesData ?? []) as Medicine[];
+  const doseLogs = (doseLogsData ?? []) as DoseLog[];
 
   const activeSchedules = ((schedulesData ?? []) as unknown as Schedule[])
     .filter(
@@ -101,19 +143,48 @@ export default async function DashboardPage() {
 
   const todayDoses = activeSchedules
     .flatMap((schedule) => {
-      const times =
-        schedule.schedule_times?.length > 0
-          ? schedule.schedule_times.map((item) => item.time)
-          : [];
+      const times = schedule.schedule_times ?? [];
 
-      return times.map((time) => ({
-        scheduleId: schedule.id,
-        medicineId: schedule.medicine_id,
-        medicineName: schedule.medicines!.name,
-        strength: schedule.medicines!.strength,
-        dose: schedule.dose,
-        time,
-      }));
+      return times.map((item) => {
+        const scheduledTimestamp = getIndiaScheduledTimestamp(
+          today,
+          item.time
+        );
+
+        const log = doseLogs.find(
+          (entry) =>
+            entry.schedule_id === schedule.id &&
+            new Date(entry.scheduled_time).getTime() ===
+              new Date(scheduledTimestamp).getTime()
+        );
+
+        const scheduledDate = new Date(scheduledTimestamp);
+        const minutesPastDue =
+          (now.getTime() - scheduledDate.getTime()) / 60000;
+
+        let status: "Taken" | "Upcoming" | "Due" | "Missed";
+
+        if (log?.status === "taken") {
+          status = "Taken";
+        } else if (scheduledDate.getTime() > now.getTime()) {
+          status = "Upcoming";
+        } else if (minutesPastDue < 120) {
+          status = "Due";
+        } else {
+          status = "Missed";
+        }
+
+        return {
+          scheduleId: schedule.id,
+          medicineId: schedule.medicine_id,
+          medicineName: schedule.medicines!.name,
+          strength: schedule.medicines!.strength,
+          dose: schedule.dose,
+          time: item.time,
+          scheduledTimestamp,
+          status,
+        };
+      });
     })
     .sort((a, b) => a.time.localeCompare(b.time));
 
@@ -124,10 +195,24 @@ export default async function DashboardPage() {
       medicine.expiry_date <= expiryLimit
   );
 
-  const hasQueryError = medicinesError || schedulesError;
+  const hasQueryError =
+    medicinesError || schedulesError || doseLogsError;
+
+  const takenCount = todayDoses.filter(
+    (dose) => dose.status === "Taken"
+  ).length;
+
+  const upcomingCount = todayDoses.filter(
+    (dose) => dose.status === "Upcoming"
+  ).length;
+
+  const missedCount = todayDoses.filter(
+    (dose) => dose.status === "Missed"
+  ).length;
 
   return (
     <main className="min-h-screen bg-background text-foreground">
+      <MissedDoseSync />
       <div className="flex min-h-screen flex-col md:flex-row">
         <aside className="border-b bg-muted/30 md:flex md:min-h-screen md:w-64 md:flex-col md:border-b-0 md:border-r">
           <div className="flex items-center justify-between px-6 py-5 md:block">
@@ -272,10 +357,23 @@ export default async function DashboardPage() {
 
             <section className="mt-10 border bg-card">
               <div className="border-b px-6 py-5">
-                <h2 className="text-lg font-medium">Today's medications</h2>
+                <h2 className="text-lg font-medium">Today's dose timeline</h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Your active schedules and saved dose times.
+                  {formatDate(today)} · Your scheduled doses and recorded
+                  status.
                 </p>
+
+                <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+                  <span className="text-emerald-700">
+                    Taken: {takenCount}
+                  </span>
+                  <span className="text-muted-foreground">
+                    Upcoming: {upcomingCount}
+                  </span>
+                  <span className="text-amber-700">
+                    Missed: {missedCount}
+                  </span>
+                </div>
               </div>
 
               {todayDoses.length === 0 ? (
@@ -295,37 +393,81 @@ export default async function DashboardPage() {
                   </Link>
                 </div>
               ) : (
-                <ul className="divide-y">
-                  {todayDoses.map((dose, index) => (
+                <ol className="divide-y">
+                  {todayDoses.map((dose) => (
                     <li
-                      key={`${dose.scheduleId}-${dose.time}-${index}`}
-                      className="flex flex-col gap-3 px-6 py-5 sm:flex-row sm:items-center sm:justify-between"
+                      key={`${dose.scheduleId}-${dose.time}`}
+                      className="flex flex-col gap-4 px-6 py-5 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <div>
-                        <Link
-                          href={`/medicines/${dose.medicineId}`}
-                          className="font-medium underline-offset-4 hover:underline"
-                        >
-                          {dose.medicineName}
-                        </Link>
-                        {dose.strength && (
-                          <p className="mt-1 text-sm text-muted-foreground">
-                            {dose.strength}
+                      <div className="flex gap-4">
+                        <div className="mt-1 flex flex-col items-center">
+                          <span
+                            className={`h-3 w-3 rounded-full ${
+                              dose.status === "Taken"
+                                ? "bg-emerald-600"
+                                : dose.status === "Missed"
+                                  ? "bg-amber-600"
+                                  : dose.status === "Due"
+                                    ? "bg-orange-500"
+                                    : "bg-muted-foreground/40"
+                            }`}
+                          />
+                          <span className="mt-2 h-full min-h-8 w-px bg-border" />
+                        </div>
+
+                        <div>
+                          <p className="text-sm font-medium">
+                            {formatTime(dose.time)}
                           </p>
-                        )}
-                        <p className="mt-1 text-sm text-muted-foreground">
-                          Dose: {dose.dose}
-                        </p>
+                          <Link
+                            href={`/medicines/${dose.medicineId}`}
+                            className="mt-1 inline-block font-medium underline-offset-4 hover:underline"
+                          >
+                            {dose.medicineName}
+                          </Link>
+
+                          {dose.strength && (
+                            <p className="mt-1 text-sm text-muted-foreground">
+                              {dose.strength}
+                            </p>
+                          )}
+
+                          <p className="mt-1 text-sm text-muted-foreground">
+                            Dose: {dose.dose}
+                          </p>
+
+                          <p className="mt-2 text-sm font-medium">
+                            {dose.status === "Taken"
+                              ? "Taken"
+                              : dose.status === "Missed"
+                                ? "Missed"
+                                : dose.status === "Due"
+                                  ? "Due now"
+                                  : "Upcoming"}
+                          </p>
+                        </div>
                       </div>
-                      <p className="text-sm font-medium">
-                        {formatTime(dose.time)}
-                      </p>
+
+                      <div className="sm:pl-8">
+                        <DoseTracker
+                          key={`${dose.scheduleId}-${dose.time}`}
+                          scheduleId={dose.scheduleId}
+                          scheduledTime={dose.time}
+                          scheduledTimestamp={dose.scheduledTimestamp}
+                        />
+                      </div>
                     </li>
                   ))}
-                </ul>
+                </ol>
               )}
             </section>
-
+              <section className="mt-10 border bg-card p-6">
+              <h2 className="text-lg font-medium">Notification preferences</h2>
+              <p className="mt-1 mb-5 text-sm text-muted-foreground">
+              Choose whether this browser can receive medication reminders.
+              </p>
+              <PushNotificationSettings />
+              </section>
             <section className="mt-10">
               <div className="mb-4">
                 <h2 className="text-lg font-medium">Quick actions</h2>
