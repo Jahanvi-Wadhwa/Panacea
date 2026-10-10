@@ -24,6 +24,12 @@ type PushSubscriptionRow = {
   auth: string;
 };
 
+type DeliveryRow = {
+  id: string;
+  status: "pending" | "sent" | "failed";
+  created_at: string;
+};
+
 function getIndiaDateAndTime(date: Date) {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
@@ -55,9 +61,7 @@ export async function POST(request: Request) {
     );
   }
 
-  if (
-    request.headers.get("authorization") !== `Bearer ${cronSecret}`
-  ) {
+  if (request.headers.get("authorization") !== `Bearer ${cronSecret}`) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
 
@@ -80,9 +84,8 @@ export async function POST(request: Request) {
     const indiaNow = getIndiaDateAndTime(now);
     const currentTime = now.getTime();
 
-    // Check a short look-back window in case the scheduled job starts late.
-    // The unique reminder_deliveries constraint prevents duplicate sends.
-    const windowStart = currentTime - 2 * 60 * 1000;
+    // Check the last five minutes to tolerate delayed cron executions.
+    const windowStart = currentTime - 5 * 60 * 1000;
 
     const { data: schedules, error: schedulesError } = await supabase
       .from("schedules")
@@ -93,12 +96,7 @@ export async function POST(request: Request) {
       .lte("start_date", indiaNow.date);
 
     if (schedulesError) {
-      console.error("Reminder schedule query failed:", {
-        code: schedulesError.code,
-        message: schedulesError.message,
-        details: schedulesError.details,
-        hint: schedulesError.hint,
-        });
+      console.error("Reminder schedule query failed:", schedulesError);
       return NextResponse.json(
         { error: "Couldn't load medication schedules." },
         { status: 500 }
@@ -140,8 +138,6 @@ export async function POST(request: Request) {
     for (const schedule of activeSchedules) {
       for (const item of schedule.schedule_times ?? []) {
         const time = item.time.slice(0, 5);
-
-        // Only process reminders scheduled within the recent two-minute window.
         const scheduledDate = new Date(
           `${indiaNow.date}T${time}:00+05:30`
         );
@@ -156,7 +152,6 @@ export async function POST(request: Request) {
 
         const scheduledTimestamp = scheduledDate.toISOString();
 
-        // Don't send another reminder for a dose already taken.
         const { data: doseLog, error: doseLogError } = await supabase
           .from("dose_logs")
           .select("status")
@@ -171,41 +166,90 @@ export async function POST(request: Request) {
           continue;
         }
 
-        if (doseLog?.status === "taken") {
+        if (
+          doseLog?.status === "taken" ||
+          doseLog?.status === "skipped"
+        ) {
           skipped++;
           continue;
         }
 
-        // Claim this reminder. The database unique constraint ensures that
-        // concurrent cron runs cannot both claim the same scheduled dose.
-        const { data: delivery, error: claimError } = await supabase
+        // Read any existing delivery before deciding whether to send.
+        const { data: existing, error: existingError } = await supabase
           .from("reminder_deliveries")
-          .upsert(
-            {
+          .select("id, status, created_at")
+          .eq("schedule_id", schedule.id)
+          .eq("scheduled_time", scheduledTimestamp)
+          .eq("reminder_type", "scheduled")
+          .maybeSingle();
+
+        if (existingError) {
+          console.error("Reminder delivery lookup failed:", existingError);
+          failed++;
+          continue;
+        }
+
+        const delivery = existing as DeliveryRow | null;
+
+        if (delivery?.status === "sent") {
+          skipped++;
+          continue;
+        }
+
+        // Avoid retrying a recent pending attempt while it may still be running.
+        if (
+          delivery?.status === "pending" &&
+          currentTime - new Date(delivery.created_at).getTime() <
+            5 * 60 * 1000
+        ) {
+          skipped++;
+          continue;
+        }
+
+        let deliveryId: string;
+
+        if (delivery) {
+          // A failed or stale attempt can be retried.
+          const { data: updated, error: retryError } = await supabase
+            .from("reminder_deliveries")
+            .update({
+              status: "pending",
+              sent_at: null,
+              created_at: now.toISOString(),
+            })
+            .eq("id", delivery.id)
+            .select("id")
+            .maybeSingle();
+
+          if (retryError || !updated) {
+            console.error("Couldn't retry reminder delivery:", retryError);
+            failed++;
+            continue;
+          }
+
+          deliveryId = updated.id;
+        } else {
+          // The unique constraint prevents two rows for the same reminder.
+          const { data: inserted, error: insertError } = await supabase
+            .from("reminder_deliveries")
+            .insert({
               user_id: schedule.user_id,
               schedule_id: schedule.id,
               scheduled_time: scheduledTimestamp,
               reminder_type: "scheduled",
               status: "pending",
-            },
-            {
-              onConflict: "schedule_id,scheduled_time,reminder_type",
-              ignoreDuplicates: true,
-            }
-          )
-          .select("id")
-          .maybeSingle();
+            })
+            .select("id")
+            .maybeSingle();
 
-        if (claimError) {
-          console.error("Reminder claim failed:", claimError);
-          failed++;
-          continue;
-        }
+          if (insertError || !inserted) {
+            // Another invocation may have created this row first.
+            console.error("Couldn't claim reminder delivery:", insertError);
+            skipped++;
+            continue;
+          }
 
-        // No returned row means this reminder was already claimed before.
-        if (!delivery) {
-          skipped++;
-          continue;
+          deliveryId = inserted.id;
         }
 
         const { data: subscriptions, error: subscriptionsError } =
@@ -215,12 +259,15 @@ export async function POST(request: Request) {
             .eq("user_id", schedule.user_id);
 
         if (subscriptionsError) {
-          console.error("Push subscription lookup failed:", subscriptionsError);
+          console.error(
+            "Push subscription lookup failed:",
+            subscriptionsError
+          );
 
           await supabase
             .from("reminder_deliveries")
             .update({ status: "failed" })
-            .eq("id", delivery.id);
+            .eq("id", deliveryId);
 
           failed++;
           continue;
@@ -231,14 +278,17 @@ export async function POST(request: Request) {
 
         const payload = JSON.stringify({
           title: "Panacea medication reminder",
-          body: `It's time for ${medicineName}${schedule.dose ? ` (${schedule.dose})` : ""}.`,
+          body: `It's time for ${medicineName}${
+            schedule.dose ? ` (${schedule.dose})` : ""
+          }.`,
           url: "/dashboard",
           tag: `panacea-dose-${schedule.id}-${scheduledMillis}`,
         });
 
         let deliveredToDevice = false;
 
-        for (const subscription of (subscriptions ?? []) as PushSubscriptionRow[]) {
+        for (const subscription of (subscriptions ??
+          []) as PushSubscriptionRow[]) {
           try {
             await webpush.sendNotification(
               {
@@ -257,34 +307,42 @@ export async function POST(request: Request) {
               pushError as { statusCode?: number }
             ).statusCode;
 
-            console.error("Push notification delivery failed:", statusCode);
+            console.error("Push notification delivery failed:", {
+              statusCode,
+            });
 
-            // Remove subscriptions that the push provider has invalidated.
             if (statusCode === 404 || statusCode === 410) {
-              await supabase
+              const { error: deleteError } = await supabase
                 .from("push_subscriptions")
                 .delete()
                 .eq("id", subscription.id)
                 .eq("user_id", schedule.user_id);
+
+              if (deleteError) {
+                console.error(
+                  "Couldn't remove invalid subscription:",
+                  deleteError
+                );
+              }
             }
           }
         }
 
-        const deliveryStatus = deliveredToDevice ? "sent" : "failed";
-
         const { error: updateDeliveryError } = await supabase
           .from("reminder_deliveries")
           .update({
-            status: deliveryStatus,
+            status: deliveredToDevice ? "sent" : "failed",
             sent_at: deliveredToDevice ? new Date().toISOString() : null,
           })
-          .eq("id", delivery.id);
+          .eq("id", deliveryId);
 
         if (updateDeliveryError) {
-          console.error("Couldn't update reminder delivery:", updateDeliveryError);
-        }
-
-        if (deliveredToDevice) {
+          console.error(
+            "Couldn't update reminder delivery:",
+            updateDeliveryError
+          );
+          failed++;
+        } else if (deliveredToDevice) {
           sent++;
         } else {
           failed++;
