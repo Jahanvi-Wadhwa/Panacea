@@ -240,12 +240,18 @@ export default async function DashboardPage() {
                 >
                   Medicines
                 </Link>
-                <span className="block rounded-md px-3 py-2.5 text-sm text-muted-foreground">
-                  Schedule
-                </span>
-                <span className="block rounded-md px-3 py-2.5 text-sm text-muted-foreground">
+                <Link
+                href="/schedule"
+                className="block rounded-md px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                Schedule
+                </Link>
+                <Link
+                  href="/history"
+                  className="block rounded-md px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
                   History
-                </span>
+                </Link>
               </nav>
 
               <p className="mb-3 mt-10 text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">
