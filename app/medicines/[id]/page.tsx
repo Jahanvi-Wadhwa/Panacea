@@ -75,6 +75,50 @@ export default async function MedicineDetailsPage({
     notFound();
   }
 
+  async function updateExpiryDate(formData: FormData) {
+    "use server";
+
+    const expiryDateValue = formData.get("expiry_date");
+
+    if (
+      expiryDateValue !== null &&
+      typeof expiryDateValue !== "string"
+    ) {
+      throw new Error("Invalid expiry date.");
+    }
+
+    const expiryDate = expiryDateValue?.trim() || null;
+
+    if (
+      expiryDate !== null &&
+      !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(expiryDate)
+    ) {
+      throw new Error("Please enter a valid expiry date.");
+    }
+
+    const actionSupabase = await createClient();
+    const {
+      data: { user: actionUser },
+    } = await actionSupabase.auth.getUser();
+
+    if (!actionUser) {
+      redirect("/sign-in");
+    }
+
+    const { error: updateError } = await actionSupabase
+      .from("medicines")
+      .update({ expiry_date: expiryDate })
+      .eq("id", id)
+      .eq("user_id", actionUser.id);
+
+    if (updateError) {
+      console.error("Expiry date update error:", updateError);
+      throw new Error("Could not save the expiry date. Please try again.");
+    }
+
+    redirect(`/medicines/${id}`);
+  }
+
   const { data: schedule, error: scheduleError } = await supabase
     .from("schedules")
     .select(`
@@ -287,6 +331,39 @@ export default async function MedicineDetailsPage({
             </div>
 
           </div>
+        </section>
+
+        {/* Edit expiry date */}
+        <section className="mt-6 rounded-2xl border border-[#dedbd3] bg-white p-6">
+          <h2 className="text-lg font-semibold">Update expiry date</h2>
+          <p className="mt-2 text-sm leading-6 text-[#77746d]">
+            Enter the expiry date printed on the medicine packaging. Leave it
+            blank if the date is not available.
+          </p>
+
+          <form action={updateExpiryDate} className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="flex-1">
+              <label
+                htmlFor="expiry_date"
+                className="mb-2 block text-sm font-medium text-[#55534e]"
+              >
+                Expiry date
+              </label>
+              <input
+                id="expiry_date"
+                name="expiry_date"
+                type="date"
+                defaultValue={medicine.expiry_date ?? ""}
+                className="min-h-12 w-full rounded-xl border border-[#d8d5ce] bg-white px-4 text-sm outline-none focus:border-[#777b69]"
+              />
+            </div>
+            <button
+              type="submit"
+              className="min-h-12 rounded-xl bg-[#30342d] px-5 py-3 text-sm font-medium text-white transition hover:bg-[#252820]"
+            >
+              Save expiry date
+            </button>
+          </form>
         </section>
 
         {/* Instructions */}
