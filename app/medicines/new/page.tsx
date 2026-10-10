@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import Link from "next/link";
 
 type MedicineResult = {
   medicineSctid: string;
@@ -165,7 +166,13 @@ export default function AddMedicinePage() {
       <div className="mx-auto max-w-3xl">
         {!selectedMedicine ? (
           <>
-            <div className="mb-10">
+          <Link
+            href="/dashboard"
+            className="text-sm text-[#77746d] underline-offset-4 transition-colors hover:text-[#25231f] hover:underline"
+            >
+              ← Back to dashboard
+          </Link>
+            <div className="mb-10 mt-6">
               <p className="mb-2 text-sm font-medium text-[#68705f]">
                 PANACEA
               </p>

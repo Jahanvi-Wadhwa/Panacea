@@ -1,8 +1,7 @@
 export const routes = {
   home: '/',
-  // Auth screens are not built yet; these point to in-page anchors until they exist.
-  signIn: '#get-started',
-  getStarted: '#get-started',
+  signIn: '/sign-in',
+  getStarted: '/sign-up',
 } as const
 
 export const primaryNav = [

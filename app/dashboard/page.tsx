@@ -1,10 +1,22 @@
-import { PushNotificationSettings } from "@/components/notifications/push-notification-settings";
-import { MissedDoseSync } from "@/components/dashboard/missed-dose-sync";
-import { DoseTracker } from "@/components/dashboard/dose-tracker";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  Bell,
+  CalendarDays,
+  Check,
+  Clock3,
+  Pill,
+  Plus,
+} from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+
+import { DoseTracker } from "@/components/dashboard/dose-tracker";
+import { MissedDoseSync } from "@/components/dashboard/missed-dose-sync";
+import { WorkspaceSidebar } from "@/components/dashboard/workspace-sidebar";
+import { PushNotificationSettings } from "@/components/notifications/push-notification-settings";
 import { LogoutButton } from "@/components/auth/logout-button";
-import { Wordmark } from "@/components/brand/wordmark";
 import { createClient } from "@/lib/supabase/server";
 
 type Medicine = {
@@ -45,9 +57,7 @@ function getIndiaDateString(date: Date) {
 }
 
 function getIndiaScheduledTimestamp(date: string, time: string) {
-  return new Date(
-    `${date}T${time.slice(0, 5)}:00+05:30`
-  ).toISOString();
+  return new Date(`${date}T${time.slice(0, 5)}:00+05:30`).toISOString();
 }
 
 function formatTime(value: string) {
@@ -56,22 +66,54 @@ function formatTime(value: string) {
   date.setHours(hours, minutes, 0, 0);
 
   return date.toLocaleTimeString("en-IN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Asia/Kolkata",
+  });
+}
+
+function formatClockTime(value: string) {
+  const [hours, minutes] = value.slice(0, 5).split(":").map(Number);
+  const date = new Date();
+  date.setHours(hours, minutes, 0, 0);
+
+  return date.toLocaleTimeString("en-IN", {
     hour: "numeric",
     minute: "2-digit",
+    hour12: true,
     timeZone: "Asia/Kolkata",
   });
 }
 
 function formatDate(date: string) {
-  return new Date(`${date}T12:00:00+05:30`).toLocaleDateString(
-    "en-IN",
-    {
-      day: "numeric",
-      month: "long",
-      year: "numeric",
+  return new Date(`${date}T12:00:00+05:30`).toLocaleDateString("en-IN", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    timeZone: "Asia/Kolkata",
+  });
+}
+
+function getGreeting(date: Date) {
+  const hour = Number(
+    new Intl.DateTimeFormat("en-IN", {
+      hour: "numeric",
+      hour12: false,
       timeZone: "Asia/Kolkata",
-    }
+    }).format(date),
   );
+
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+function daysUntil(date: string, today: string) {
+  const expiry = new Date(`${date}T12:00:00+05:30`).getTime();
+  const current = new Date(`${today}T12:00:00+05:30`).getTime();
+
+  return Math.round((expiry - current) / 86_400_000);
 }
 
 export default async function DashboardPage() {
@@ -86,10 +128,9 @@ export default async function DashboardPage() {
   const now = new Date();
   const today = getIndiaDateString(now);
 
-  const fiveDaysFromNow = new Date(
-    `${today}T12:00:00+05:30`
-  );
+  const fiveDaysFromNow = new Date(`${today}T12:00:00+05:30`);
   fiveDaysFromNow.setUTCDate(fiveDaysFromNow.getUTCDate() + 5);
+
   const expiryLimit = getIndiaDateString(fiveDaysFromNow);
 
   const [
@@ -114,7 +155,7 @@ export default async function DashboardPage() {
     supabase
       .from("schedules")
       .select(
-        "id, medicine_id, dose, frequency, start_date, end_date, enabled, medicines(id, name, strength, dosage, expiry_date), schedule_times(id, time)"
+        "id, medicine_id, dose, frequency, start_date, end_date, enabled, medicines(id, name, strength, dosage, expiry_date), schedule_times(id, time)",
       )
       .eq("user_id", user.id)
       .eq("enabled", true)
@@ -128,18 +169,21 @@ export default async function DashboardPage() {
       .order("scheduled_time", { ascending: false }),
   ]);
 
-  const displayName = profile?.full_name?.trim() || "there";
+  const displayName =
+    profile?.full_name?.trim() ||
+    user.user_metadata?.full_name?.trim() ||
+    user.user_metadata?.name?.trim() ||
+    "there";
+
+  const firstName = displayName.split(/\s+/)[0];
   const displayEmail = profile?.email || user.email || "your account";
 
   const medicines = (medicinesData ?? []) as Medicine[];
   const doseLogs = (doseLogsData ?? []) as DoseLog[];
 
   const activeSchedules = ((schedulesData ?? []) as unknown as Schedule[])
-    .filter(
-      (schedule) =>
-        !schedule.end_date || schedule.end_date >= today
-    )
-    .filter((schedule) => schedule.medicines?.id);
+    .filter((schedule) => !schedule.end_date || schedule.end_date >= today)
+    .filter((schedule) => Boolean(schedule.medicines?.id));
 
   const todayDoses = activeSchedules
     .flatMap((schedule) => {
@@ -148,24 +192,26 @@ export default async function DashboardPage() {
       return times.map((item) => {
         const scheduledTimestamp = getIndiaScheduledTimestamp(
           today,
-          item.time
+          item.time,
         );
+
+        const scheduledMilliseconds = new Date(scheduledTimestamp).getTime();
 
         const log = doseLogs.find(
           (entry) =>
             entry.schedule_id === schedule.id &&
-            new Date(entry.scheduled_time).getTime() ===
-              new Date(scheduledTimestamp).getTime()
+            new Date(entry.scheduled_time).getTime() === scheduledMilliseconds,
         );
 
         const scheduledDate = new Date(scheduledTimestamp);
-        const minutesPastDue =
-          (now.getTime() - scheduledDate.getTime()) / 60000;
+        const minutesPastDue = (now.getTime() - scheduledDate.getTime()) / 60000;
 
         let status: "Taken" | "Upcoming" | "Due" | "Missed";
 
         if (log?.status === "taken") {
           status = "Taken";
+        } else if (log?.status === "skipped" || log?.status === "missed") {
+          status = "Missed";
         } else if (scheduledDate.getTime() > now.getTime()) {
           status = "Upcoming";
         } else if (minutesPastDue < 120) {
@@ -179,6 +225,7 @@ export default async function DashboardPage() {
           medicineId: schedule.medicine_id,
           medicineName: schedule.medicines!.name,
           strength: schedule.medicines!.strength,
+          dosage: schedule.medicines!.dosage,
           dose: schedule.dose,
           time: item.time,
           scheduledTimestamp,
@@ -188,368 +235,520 @@ export default async function DashboardPage() {
     })
     .sort((a, b) => a.time.localeCompare(b.time));
 
-
   const expiredMedicines = medicines.filter(
-    (medicine) => medicine.expiry_date && medicine.expiry_date < today
+    (medicine) => medicine.expiry_date && medicine.expiry_date < today,
   );
 
   const expiringMedicines = medicines.filter(
     (medicine) =>
       medicine.expiry_date &&
       medicine.expiry_date >= today &&
-      medicine.expiry_date <= expiryLimit
+      medicine.expiry_date <= expiryLimit,
   );
 
-  const hasQueryError =
-    medicinesError || schedulesError || doseLogsError;
+  const hasQueryError = Boolean(
+    medicinesError || schedulesError || doseLogsError,
+  );
 
   const takenCount = todayDoses.filter(
-    (dose) => dose.status === "Taken"
+    (dose) => dose.status === "Taken",
   ).length;
 
   const upcomingCount = todayDoses.filter(
-    (dose) => dose.status === "Upcoming"
+    (dose) => dose.status === "Upcoming",
+  ).length;
+
+  const dueCount = todayDoses.filter(
+    (dose) => dose.status === "Due",
   ).length;
 
   const missedCount = todayDoses.filter(
-    (dose) => dose.status === "Missed"
+    (dose) => dose.status === "Missed",
   ).length;
 
+  const completedPercentage =
+    todayDoses.length > 0
+      ? Math.round((takenCount / todayDoses.length) * 100)
+      : 0;
+
+  const nextDose =
+    todayDoses.find((dose) => dose.status === "Due") ??
+    todayDoses.find((dose) => dose.status === "Upcoming");
+
+  const nextExpiryMedicine = [...expiringMedicines].sort((a, b) =>
+    (a.expiry_date ?? "").localeCompare(b.expiry_date ?? ""),
+  )[0];
+
   return (
-    <main className="min-h-screen bg-background text-foreground">
+    <main className="min-h-screen bg-[#faf8f4] text-[#25231f]">
       <MissedDoseSync />
-      <div className="flex min-h-screen flex-col md:flex-row">
-        <aside className="border-b bg-muted/30 md:flex md:min-h-screen md:w-64 md:flex-col md:border-b-0 md:border-r">
-          <div className="flex items-center justify-between px-6 py-5 md:block">
-            <Wordmark />
 
-            <div className="hidden md:mt-10 md:block">
-              <p className="mb-3 text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">
-                Workspace
+      <div className="flex min-h-screen flex-col md:h-screen md:flex-row md:overflow-hidden">
+        <WorkspaceSidebar
+          activePath="/dashboard"
+          displayName={displayName}
+          displayEmail={displayEmail}
+        />
+
+        {/* Main dashboard */}
+        <section className="min-h-0 min-w-0 flex-1 md:h-screen md:overflow-y-auto">
+          {/* Mobile account header */}
+          <div className="flex items-center justify-between border-b border-[#e5e0d7] px-5 py-4 md:hidden">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium">{displayName}</p>
+              <p className="mt-0.5 truncate text-xs text-[#858078]">
+                {displayEmail}
               </p>
-              <nav className="space-y-1">
-                <Link
-                  href="/dashboard"
-                  className="block rounded-md bg-foreground px-3 py-2.5 text-sm font-medium text-background"
-                >
-                  Dashboard
-                </Link>
-                <Link
-                  href="/medicines"
-                  className="block rounded-md px-3 py-2.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  Medicines
-                </Link>
-                <Link
-                href="/schedule"
-                className="block rounded-md px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                >
-                Schedule
-                </Link>
-                <Link
-                  href="/history"
-                  className="block rounded-md px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                >
-                  History
-                </Link>
-              </nav>
-
-              <p className="mb-3 mt-10 text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">
-                Actions
-              </p>
-              <nav className="space-y-1">
-                <Link
-                  href="/medicines/new"
-                  className="block rounded-md px-3 py-2.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  Add medicine
-                </Link>
-              </nav>
-            </div>
-          </div>
-
-          <div className="hidden border-t p-6 md:mt-auto md:block">
-            <p className="truncate text-sm font-medium">{displayName}</p>
-            <p className="mt-1 truncate text-xs text-muted-foreground">
-              {displayEmail}
-            </p>
-            <div className="mt-4">
-              <LogoutButton />
-            </div>
-          </div>
-        </aside>
-
-        <section className="flex-1">
-          <div className="flex items-center justify-between border-b px-6 py-4 md:hidden">
-            <div>
-              <p className="text-sm font-medium">{displayName}</p>
-              <p className="text-xs text-muted-foreground">{displayEmail}</p>
             </div>
             <LogoutButton />
           </div>
 
-          <div className="mx-auto max-w-6xl px-6 py-10 lg:px-10 lg:py-12">
-            <header className="mb-10">
-              <p className="mb-2 text-sm font-medium text-muted-foreground">
-                Your medication overview
-              </p>
-              <h1 className="font-serif text-4xl font-normal tracking-tight sm:text-5xl">
-                Good to see you, {displayName}.
-              </h1>
-              <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground sm:text-base">
-                Keep track of your medicines, doses, and important
-                medication information in one place.
-              </p>
+          <div className="mx-auto max-w-[1440px] px-5 py-7 sm:px-7 lg:px-9 lg:py-9">
+            {/* Greeting */}
+            <header className="mb-7 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <p className="mb-2 text-sm text-[#77736c]">
+                  {formatDate(today)}
+                </p>
+
+                <h1 className="font-serif text-3xl font-normal tracking-tight sm:text-4xl">
+                  {getGreeting(now)}, {firstName}
+                </h1>
+
+                <p className="mt-2 max-w-xl text-sm leading-6 text-[#77736c]">
+                  Your medicines, schedules, and daily progress—all in one
+                  place.
+                </p>
+              </div>
+
+              <Link
+                href="/medicines/new"
+                className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 self-start rounded-md bg-[#286b59] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#205747] sm:self-auto"
+              >
+                <Plus className="size-4" />
+                Add medicine
+              </Link>
             </header>
 
             {hasQueryError && (
               <div
                 role="alert"
-                className="mb-6 border border-red-300 bg-red-50 p-4 text-sm text-red-800"
+                className="mb-6 rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800"
               >
-                We couldn't load all your medication data. Please refresh
+                We couldn&apos;t load all your medication data. Please refresh
                 the page or try again later.
               </div>
             )}
 
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <div className="border bg-card p-5">
-                <p className="text-sm text-muted-foreground">Today's doses</p>
-                <p className="mt-3 font-serif text-4xl font-normal">
-                  {todayDoses.length}
+            {/* Summary cards */}
+            <section
+              aria-label="Medication summary"
+              className="mb-6 grid overflow-hidden rounded-lg border border-[#e3ded6] bg-white sm:grid-cols-2 lg:grid-cols-3"
+            >
+              <div className="p-5 sm:border-r sm:border-[#e3ded6] lg:border-r">
+                <p className="text-sm text-[#77736c]">Doses today</p>
+
+                <p className="mt-1 font-serif text-3xl">
+                  {takenCount}{" "}
+                  <span className="text-xl text-[#858078]">
+                    of {todayDoses.length}
+                  </span>
                 </p>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  Scheduled dose times for today.
+
+                <div
+                  className="mt-3 h-[5px] overflow-hidden rounded-full bg-[#efede7]"
+                  role="progressbar"
+                  aria-label="Today's completed doses"
+                  aria-valuemin={0}
+                  aria-valuemax={todayDoses.length || 1}
+                  aria-valuenow={takenCount}
+                >
+                  <div
+                    className="h-full rounded-full bg-[#286b59] transition-all"
+                    style={{ width: `${completedPercentage}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="border-t border-[#e3ded6] p-5 sm:border-t-0 lg:border-r">
+                <p className="text-sm text-[#77736c]">Active medicines</p>
+                <p className="mt-1 font-serif text-3xl">{medicines.length}</p>
+                <p className="mt-2 text-xs text-[#77736c]">
+                  Your saved medicine library
                 </p>
               </div>
 
-              <div className="border bg-card p-5">
-                <p className="text-sm text-muted-foreground">
-                  Active medicines
-                </p>
-                <p className="mt-3 font-serif text-4xl font-normal">
-                  {medicines.length}
-                </p>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  Medicines currently in your library.
-                </p>
-              </div>
-
-              <div className="border bg-card p-5">
-                <p className="text-sm text-muted-foreground">Expiring soon</p>
-                <p className="mt-3 font-serif text-4xl font-normal">
+              <div className="border-t border-[#e3ded6] p-5 sm:col-span-2 lg:col-span-1 lg:border-t-0">
+                <p className="text-sm text-[#77736c]">Expiring soon</p>
+                <p className="mt-1 font-serif text-3xl">
                   {expiringMedicines.length}
                 </p>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  Active medicines expiring within five days.
+                <p className="mt-2 text-xs text-[#77736c]">
+                  Within the next five days
                 </p>
               </div>
-            </div>
+            </section>
+
+            {/* Expired medicines */}
             {expiredMedicines.length > 0 && (
-  <section
-    role="alert"
-    className="mt-8 border border-red-300 bg-red-50 p-5 text-red-950"
-  >
-    <h2 className="font-medium">Expired medicines</h2>
-    <p className="mt-1 text-sm">
-      These medicines are past their recorded expiry date.
-      Check the packaging and consult a pharmacist about safe disposal.
-    </p>
-    <ul className="mt-3 space-y-2 text-sm">
-      {expiredMedicines.map((medicine) => (
-        <li key={medicine.id}>
-          <Link
-            href={`/medicines/${medicine.id}`}
-            className="underline underline-offset-4"
-          >
-            {medicine.name}
-          </Link>
-          {" — expired on "}
-          {medicine.expiry_date}
-        </li>
-      ))}
-    </ul>
-  </section>
-)}
-            {expiringMedicines.length > 0 && (
-              <section className="mt-8 border border-amber-300 bg-amber-50 p-5 text-amber-950">
-                <h2 className="font-medium">Expiry reminder</h2>
-                <ul className="mt-3 space-y-2 text-sm">
-                  {expiringMedicines.map((medicine) => (
-                    <li key={medicine.id}>
-                      <Link
-                        href={`/medicines/${medicine.id}`}
-                        className="underline underline-offset-4"
-                      >
-                        {medicine.name}
-                      </Link>
-                      {" — expires "}
-                      {medicine.expiry_date}
-                    </li>
-                  ))}
-                </ul>
+              <section
+                role="alert"
+                className="mb-6 rounded-lg border border-red-200 bg-red-50 p-5 text-red-950"
+              >
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="mt-0.5 size-5 shrink-0" />
+
+                  <div>
+                    <h2 className="font-medium">Expired medicines</h2>
+
+                    <p className="mt-1 text-sm leading-6">
+                      These medicines are past their recorded expiry date.
+                      Check the packaging and consult a pharmacist about safe
+                      disposal.
+                    </p>
+
+                    <ul className="mt-3 space-y-2 text-sm">
+                      {expiredMedicines.map((medicine) => (
+                        <li key={medicine.id}>
+                          <Link
+                            href={`/medicines/${medicine.id}`}
+                            className="font-medium underline underline-offset-4"
+                          >
+                            {medicine.name}
+                          </Link>
+                          {" — expired on "}
+                          {medicine.expiry_date}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
               </section>
             )}
 
-            <section className="mt-10 border bg-card">
-              <div className="border-b px-6 py-5">
-                <h2 className="text-lg font-medium">Today's dose timeline</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {formatDate(today)} · Your scheduled doses and recorded
-                  status.
-                </p>
+            {/* Main content */}
+            <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(300px,0.95fr)]">
+              {/* Today's medication */}
+              <section className="min-w-0 overflow-hidden rounded-lg border border-[#e3ded6] bg-white">
+                <div className="flex items-center justify-between border-b border-[#e3ded6] px-5 py-4">
+                  <div>
+                    <h2 className="text-sm font-semibold">
+                      Today&apos;s medication
+                    </h2>
+                    <p className="mt-1 text-xs text-[#858078]">
+                      {todayDoses.length} scheduled dose
+                      {todayDoses.length === 1 ? "" : "s"}
+                    </p>
+                  </div>
 
-                <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm">
-                  <span className="text-emerald-700">
+                  <Link
+                    href="/history"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#286b59] hover:underline"
+                  >
+                    History
+                    <ArrowRight className="size-3.5" />
+                  </Link>
+                </div>
+
+                {todayDoses.length === 0 ? (
+                  <div className="px-6 py-12 text-center">
+                    <div className="mx-auto flex size-11 items-center justify-center rounded-full bg-[#e8f2ed] text-[#286b59]">
+                      <CalendarDays className="size-5" />
+                    </div>
+
+                    <h3 className="mt-4 font-serif text-xl">
+                      Nothing scheduled yet
+                    </h3>
+
+                    <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-[#77736c]">
+                      Add a medicine and create a schedule with at least one
+                      dose time to see it here.
+                    </p>
+
+                    <Link
+                      href="/medicines"
+                      className="mt-5 inline-flex items-center gap-2 rounded-md border border-[#d9d4cb] px-4 py-2.5 text-sm hover:bg-[#f7f5f0]"
+                    >
+                      View medicines
+                      <ArrowRight className="size-4" />
+                    </Link>
+                  </div>
+                ) : (
+                  <ol className="divide-y divide-[#e8e3dc]">
+                    {todayDoses.map((dose) => (
+                      <li
+                        key={`${dose.scheduleId}-${dose.time}`}
+                        className="grid grid-cols-[52px_minmax(0,1fr)] items-start gap-3 px-4 py-4 sm:px-5"
+                      >
+                        <p className="pt-1 text-xs font-medium tabular-nums text-[#77736c] sm:text-sm">
+                          {formatTime(dose.time)}
+                        </p>
+
+                        <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="flex min-w-0 items-start gap-3">
+                            <div
+                              className={`mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border ${
+                                dose.status === "Taken"
+                                  ? "border-[#b8d8c8] bg-[#e1f1e9] text-[#286b59]"
+                                  : "border-[#e3ded6] bg-[#f4f1eb] text-[#77736c]"
+                              }`}
+                            >
+                              {dose.status === "Taken" ? (
+                                <Check className="size-4" />
+                              ) : (
+                                <Pill className="size-4" />
+                              )}
+                            </div>
+
+                            <div className="min-w-0">
+                              <Link
+                                href={`/medicines/${dose.medicineId}`}
+                                className="text-sm font-medium hover:text-[#286b59] hover:underline hover:underline-offset-4"
+                              >
+                                {dose.medicineName}
+                              </Link>
+
+                              {dose.strength && (
+                                <p className="mt-0.5 text-xs text-[#77736c]">
+                                  {dose.strength}
+                                </p>
+                              )}
+
+                              <p className="mt-1 text-xs text-[#77736c]">
+                                {dose.dose}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
+                            <span
+                              className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs ${
+                                dose.status === "Taken"
+                                  ? "border-[#bfdfd0] bg-[#e4f3eb] text-[#286b59]"
+                                  : dose.status === "Missed"
+                                    ? "border-amber-200 bg-amber-50 text-amber-800"
+                                    : dose.status === "Due"
+                                      ? "border-orange-200 bg-orange-50 text-orange-800"
+                                      : "border-[#e3ded6] bg-[#f5f3ef] text-[#625e57]"
+                              }`}
+                            >
+                              <span className="size-1.5 rounded-full bg-current" />
+
+                              {dose.status === "Taken"
+                                ? "Taken"
+                                : dose.status === "Missed"
+                                  ? "Missed"
+                                  : dose.status === "Due"
+                                    ? "Due now"
+                                    : "Upcoming"}
+                            </span>
+
+                            {dose.status !== "Taken" && (
+                              <DoseTracker
+                                key={`${dose.scheduleId}-${dose.time}`}
+                                scheduleId={dose.scheduleId}
+                                scheduledTime={dose.time}
+                                scheduledTimestamp={dose.scheduledTimestamp}
+                              />
+                            )}
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[#e3ded6] px-5 py-3 text-xs text-[#77736c]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-[#286b59]" />
                     Taken: {takenCount}
                   </span>
-                  <span className="text-muted-foreground">
+
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-[#a8a399]" />
                     Upcoming: {upcomingCount}
                   </span>
-                  <span className="text-amber-700">
+
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-orange-500" />
+                    Due: {dueCount}
+                  </span>
+
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-amber-600" />
                     Missed: {missedCount}
                   </span>
                 </div>
-              </div>
+              </section>
 
-              {todayDoses.length === 0 ? (
-                <div className="px-6 py-12 text-center">
-                  <p className="font-serif text-2xl font-normal">
-                    Nothing scheduled yet
-                  </p>
-                  <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-                    Add a medicine and create an active schedule with at
-                    least one dose time to see it here.
-                  </p>
-                  <Link
-                    href="/medicines"
-                    className="mt-5 inline-flex border px-4 py-2 text-sm hover:bg-muted"
-                  >
-                    View medicines
-                  </Link>
-                </div>
-              ) : (
-                <ol className="divide-y">
-                  {todayDoses.map((dose) => (
-                    <li
-                      key={`${dose.scheduleId}-${dose.time}`}
-                      className="flex flex-col gap-4 px-6 py-5 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="flex gap-4">
-                        <div className="mt-1 flex flex-col items-center">
-                          <span
-                            className={`h-3 w-3 rounded-full ${
-                              dose.status === "Taken"
-                                ? "bg-emerald-600"
-                                : dose.status === "Missed"
-                                  ? "bg-amber-600"
-                                  : dose.status === "Due"
-                                    ? "bg-orange-500"
-                                    : "bg-muted-foreground/40"
-                            }`}
-                          />
-                          <span className="mt-2 h-full min-h-8 w-px bg-border" />
-                        </div>
+              {/* Right column */}
+              <div className="grid min-w-0 gap-5">
+                {/* Upcoming dose */}
+                <section className="overflow-hidden rounded-lg border border-[#e3ded6] bg-white">
+                  <div className="flex items-center justify-between border-b border-[#e3ded6] px-5 py-4">
+                    <h2 className="text-sm font-semibold">Upcoming dose</h2>
+                    <Clock3 className="size-4 text-[#858078]" />
+                  </div>
 
-                        <div>
-                          <p className="text-sm font-medium">
-                            {formatTime(dose.time)}
-                          </p>
+                  {nextDose ? (
+                    <div className="p-5">
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="min-w-0">
                           <Link
-                            href={`/medicines/${dose.medicineId}`}
-                            className="mt-1 inline-block font-medium underline-offset-4 hover:underline"
+                            href={`/medicines/${nextDose.medicineId}`}
+                            className="font-medium hover:text-[#286b59] hover:underline"
                           >
-                            {dose.medicineName}
+                            {nextDose.medicineName}
                           </Link>
 
-                          {dose.strength && (
-                            <p className="mt-1 text-sm text-muted-foreground">
-                              {dose.strength}
+                          {nextDose.strength && (
+                            <p className="mt-1 text-sm text-[#77736c]">
+                              {nextDose.strength}
                             </p>
                           )}
 
-                          <p className="mt-1 text-sm text-muted-foreground">
-                            Dose: {dose.dose}
-                          </p>
-
-                          <p className="mt-2 text-sm font-medium">
-                            {dose.status === "Taken"
-                              ? "Taken"
-                              : dose.status === "Missed"
-                                ? "Missed"
-                                : dose.status === "Due"
-                                  ? "Due now"
-                                  : "Upcoming"}
+                          <p className="mt-1 text-sm text-[#77736c]">
+                            Dose: {nextDose.dose}
                           </p>
                         </div>
+
+                        <p className="shrink-0 font-serif text-2xl text-[#286b59]">
+                          {formatClockTime(nextDose.time)}
+                        </p>
                       </div>
 
-                      <div className="sm:pl-8">
+                      <div className="mt-5">
                         <DoseTracker
-                          key={`${dose.scheduleId}-${dose.time}`}
-                          scheduleId={dose.scheduleId}
-                          scheduledTime={dose.time}
-                          scheduledTimestamp={dose.scheduledTimestamp}
+                          key={`upcoming-${nextDose.scheduleId}-${nextDose.time}`}
+                          scheduleId={nextDose.scheduleId}
+                          scheduledTime={nextDose.time}
+                          scheduledTimestamp={nextDose.scheduledTimestamp}
                         />
                       </div>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </section>
-              <section className="mt-10 border bg-card p-6">
-              <h2 className="text-lg font-medium">Notification preferences</h2>
-              <p className="mt-1 mb-5 text-sm text-muted-foreground">
-              Choose whether this browser can receive medication reminders.
-              </p>
-              <PushNotificationSettings />
-              </section>
-            <section className="mt-10">
-              <div className="mb-4">
-                <h2 className="text-lg font-medium">Quick actions</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Manage your medication from one place.
-                </p>
-              </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="border bg-card p-6">
-                  <h3 className="font-medium">Your medicine library</h3>
-                  <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                    Review your saved medicines and their details.
-                  </p>
-                  <Link
-                    href="/medicines"
-                    className="mt-5 inline-flex border px-4 py-2 text-sm hover:bg-muted"
-                  >
-                    View medicines
-                  </Link>
-                </div>
-                <div className="border bg-card p-6">
-                  <h3 className="font-medium">Add a medicine</h3>
-                  <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                    Add medication details, dosage, frequency, and expiry
-                    information.
-                  </p>
-                  <Link
-                    href="/medicines/new"
-                    className="mt-5 inline-flex border px-4 py-2 text-sm hover:bg-muted"
-                  >
-                    Add medicine
-                  </Link>
-                </div>
-              </div>
-            </section>
 
-            <div className="mt-10 border-l-2 px-5 py-4">
+                      <p className="mt-3 text-xs leading-5 text-[#858078]">
+                        {nextDose.status === "Due"
+                          ? "This dose is due. Record it after you have taken it."
+                          : "Your next scheduled dose for today."}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="p-5">
+                      <p className="font-serif text-xl">
+                        {todayDoses.length > 0
+                          ? "You're all caught up"
+                          : "No dose scheduled"}
+                      </p>
+
+                      <p className="mt-2 text-sm leading-6 text-[#77736c]">
+                        {todayDoses.length > 0
+                          ? "There are no upcoming doses remaining today."
+                          : "Add a medicine schedule to see your next dose here."}
+                      </p>
+                    </div>
+                  )}
+                </section>
+
+                {/* Expiry awareness */}
+                <section className="overflow-hidden rounded-lg border border-[#e3ded6] bg-white">
+                  <div className="flex items-center justify-between border-b border-[#e3ded6] px-5 py-4">
+                    <h2 className="text-sm font-semibold">Expiry awareness</h2>
+                    <AlertTriangle className="size-4 text-[#a16a28]" />
+                  </div>
+
+                  {nextExpiryMedicine ? (
+                    <div className="flex items-start gap-3 p-5">
+                      <div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-[#e9c99b] bg-[#fff0d8] text-[#925a20]">
+                        <AlertTriangle className="size-4" />
+                      </div>
+
+                      <div className="min-w-0">
+                        <Link
+                          href={`/medicines/${nextExpiryMedicine.id}`}
+                          className="text-sm font-medium hover:text-[#286b59] hover:underline"
+                        >
+                          {nextExpiryMedicine.name}
+                        </Link>
+
+                        <p className="mt-1 text-sm text-[#77736c]">
+                          Expires{" "}
+                          {formatDate(nextExpiryMedicine.expiry_date!).replace(
+                            /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), /,
+                            "",
+                          )}
+                        </p>
+
+                        <span className="mt-2 inline-flex rounded border border-[#e9c99b] bg-[#fff0d8] px-2 py-1 text-xs text-[#925a20]">
+                          {daysUntil(nextExpiryMedicine.expiry_date!, today) ===
+                          0
+                            ? "Expires today"
+                            : `${daysUntil(
+                                nextExpiryMedicine.expiry_date!,
+                                today,
+                              )} days left`}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-5">
+                      <p className="text-sm text-[#77736c]">
+                        {expiredMedicines.length > 0
+                          ? "Expired medicines need your attention above."
+                          : "No medicines are expiring within the next five days."}
+                      </p>
+                    </div>
+                  )}
+
+                  {expiringMedicines.length > 1 && (
+                    <div className="border-t border-[#e8e3dc] px-5 py-3">
+                      <Link
+                        href="/medicines"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[#286b59] hover:underline"
+                      >
+                        View all {expiringMedicines.length} expiring medicines
+                        <ArrowRight className="size-3.5" />
+                      </Link>
+                    </div>
+                  )}
+                </section>
+
+                {/* Notification settings */}
+                <section className="overflow-hidden rounded-lg border border-[#e3ded6] bg-white">
+                  <div className="flex items-center gap-2 border-b border-[#e3ded6] px-5 py-4">
+                    <Bell className="size-4 text-[#286b59]" />
+                    <h2 className="text-sm font-semibold">
+                      Notification preferences
+                    </h2>
+                  </div>
+
+                  <div className="p-5">
+                    <p className="mb-4 text-sm leading-6 text-[#77736c]">
+                      Choose whether this browser can receive medication
+                      reminders.
+                    </p>
+
+                    <PushNotificationSettings />
+                  </div>
+                </section>
+              </div>
+            </div>
+
+            {/* Safety disclaimer */}
+            <footer className="mt-8 rounded-lg border-l-2 border-[#286b59] bg-[#f3f0e9] px-5 py-4">
               <p className="text-sm font-medium">
                 Panacea is a medication management tool.
               </p>
-              <p className="mt-1 text-sm leading-6 text-muted-foreground">
+
+              <p className="mt-1 text-sm leading-6 text-[#77736c]">
                 Medication information is provided for organization and
                 educational purposes and does not replace advice from a
                 qualified healthcare professional.
               </p>
-            </div>
+            </footer>
+
+            <p className="mt-5 text-center text-xs text-[#858078] md:hidden">
+              Signed in as {displayEmail}
+            </p>
           </div>
         </section>
       </div>

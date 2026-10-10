@@ -98,9 +98,14 @@ export default function MedicinesPage() {
   return (
     <main className="min-h-screen bg-[#f7f5f0] px-6 py-10 text-[#252525]">
       <div className="mx-auto max-w-5xl">
-
+        <Link
+          href="/dashboard"
+          className="text-sm text-[#77746d] underline-offset-4 transition-colors hover:text-[#25231f] hover:underline"
+            >
+             ← Back to dashboard
+          </Link>
         {/* Header */}
-        <header className="mb-10 flex items-end justify-between gap-6">
+        <header className="mb-10 mt-6 flex items-end justify-between gap-6">
           <div>
             <p className="mb-2 text-sm font-medium text-[#68705f]">
               PANACEA
