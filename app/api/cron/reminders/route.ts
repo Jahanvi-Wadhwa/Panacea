@@ -93,7 +93,12 @@ export async function POST(request: Request) {
       .lte("start_date", indiaNow.date);
 
     if (schedulesError) {
-      console.error("Reminder schedule query failed:", schedulesError);
+      console.error("Reminder schedule query failed:", {
+        code: schedulesError.code,
+        message: schedulesError.message,
+        details: schedulesError.details,
+        hint: schedulesError.hint,
+        });
       return NextResponse.json(
         { error: "Couldn't load medication schedules." },
         { status: 500 }
