@@ -188,6 +188,11 @@ export default async function DashboardPage() {
     })
     .sort((a, b) => a.time.localeCompare(b.time));
 
+
+  const expiredMedicines = medicines.filter(
+    (medicine) => medicine.expiry_date && medicine.expiry_date < today
+  );
+
   const expiringMedicines = medicines.filter(
     (medicine) =>
       medicine.expiry_date &&
@@ -334,7 +339,32 @@ export default async function DashboardPage() {
                 </p>
               </div>
             </div>
-
+            {expiredMedicines.length > 0 && (
+  <section
+    role="alert"
+    className="mt-8 border border-red-300 bg-red-50 p-5 text-red-950"
+  >
+    <h2 className="font-medium">Expired medicines</h2>
+    <p className="mt-1 text-sm">
+      These medicines are past their recorded expiry date.
+      Check the packaging and consult a pharmacist about safe disposal.
+    </p>
+    <ul className="mt-3 space-y-2 text-sm">
+      {expiredMedicines.map((medicine) => (
+        <li key={medicine.id}>
+          <Link
+            href={`/medicines/${medicine.id}`}
+            className="underline underline-offset-4"
+          >
+            {medicine.name}
+          </Link>
+          {" — expired on "}
+          {medicine.expiry_date}
+        </li>
+      ))}
+    </ul>
+  </section>
+)}
             {expiringMedicines.length > 0 && (
               <section className="mt-8 border border-amber-300 bg-amber-50 p-5 text-amber-950">
                 <h2 className="font-medium">Expiry reminder</h2>
