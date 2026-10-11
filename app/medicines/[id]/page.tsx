@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { RemoveMedicineForm } from "@/components/medicines/remove-medicine-form";
 
 type MedicineDetails = {
   id: string;
@@ -117,6 +118,44 @@ export default async function MedicineDetailsPage({
     }
 
     redirect(`/medicines/${id}`);
+  }
+
+    async function removeMedicine(formData: FormData) {
+    "use server";
+
+    // Verify that the user is still authenticated.
+    const actionSupabase = await createClient();
+
+    const {
+      data: { user: actionUser },
+    } = await actionSupabase.auth.getUser();
+
+    if (!actionUser) {
+      redirect("/sign-in");
+    }
+
+    // Soft-delete only this user's active medicine.
+    const { data, error } = await actionSupabase
+      .from("medicines")
+      .update({ status: "inactive" })
+      .eq("id", id)
+      .eq("user_id", actionUser.id)
+      .eq("status", "active")
+      .select("id")
+      .maybeSingle();
+
+    if (error) {
+      console.error("Medicine removal error:", error);
+      throw new Error("Could not remove this medicine. Please try again.");
+    }
+
+    if (!data) {
+      throw new Error(
+        "This medicine could not be removed. It may already be inactive."
+      );
+    }
+
+    redirect("/medicines");
   }
 
   const { data: schedule, error: scheduleError } = await supabase
@@ -495,6 +534,11 @@ export default async function MedicineDetailsPage({
           )}
 
         </section>
+         {/* Remove medicine */}
+
+         {medicine.status === "active" && (
+          <RemoveMedicineForm action={removeMedicine} />
+         )}
 
         {/* Disclaimer */}
 

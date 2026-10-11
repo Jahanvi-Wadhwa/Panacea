@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 type MedicineResult = {
   medicineSctid: string;
@@ -24,6 +25,7 @@ type MedicineResult = {
 
 export default function AddMedicinePage() {
   const supabase = createClient();
+  const router = useRouter();
 
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MedicineResult[]>([]);
@@ -42,11 +44,11 @@ export default function AddMedicinePage() {
   const [success, setSuccess] = useState("");
 
   async function searchMedicine(
-    event: React.SubmitEvent<HTMLFormElement>
+    event: React.FormEvent<HTMLFormElement>
   ) {
     event.preventDefault();
 
-    if (!query.trim()) return;
+    if (!query.trim() || loading) return;
 
     setLoading(true);
     setError("");
@@ -55,7 +57,7 @@ export default function AddMedicinePage() {
 
     try {
       const response = await fetch(
-        `/api/medicines/search?q=${encodeURIComponent(query)}`
+        `/api/medicines/search?q=${encodeURIComponent(query.trim())}`
       );
 
       if (!response.ok) {
@@ -63,13 +65,21 @@ export default function AddMedicinePage() {
       }
 
       const data = await response.json();
-      setResults(data.results ?? []);
+      const medicines: MedicineResult[] = data.results ?? [];
 
-      if (!data.results?.length) {
+      setResults(medicines);
+
+      if (!medicines.length) {
         setError("No medicine found. Try a broader medicine name.");
       }
-    } catch {
-      setError("Unable to search medicines right now.");
+    } catch (error) {
+      console.error(error);
+
+      setError(
+        error instanceof Error && error.message === "Medicine search failed."
+          ? error.message
+          : "Unable to search medicines right now."
+      );
     } finally {
       setLoading(false);
     }
@@ -89,15 +99,21 @@ export default function AddMedicinePage() {
     setInstructions("");
     setBatchNumber("");
     setExpiryDate("");
+    setError("");
     setSuccess("");
   }
 
   async function saveMedicine(
-    event: React.SubmitEvent<HTMLFormElement>
+    event: React.FormEvent<HTMLFormElement>
   ) {
     event.preventDefault();
 
-    if (!selectedMedicine) return;
+    if (!selectedMedicine || saving) return;
+
+    const submitter = (event.nativeEvent as SubmitEvent)
+      .submitter as HTMLButtonElement | null;
+
+    const createSchedule = submitter?.value === "schedule";
 
     setSaving(true);
     setError("");
@@ -116,45 +132,54 @@ export default function AddMedicinePage() {
       const ingredient =
         selectedMedicine.genericDetail?.composition?.[0];
 
-      const { error: insertError } = await supabase
-        .from("medicines")
-        .insert({
-          user_id: user.id,
-          name:
-            selectedMedicine["brand.brandName"] ||
-            selectedMedicine.medicineName,
-          active_ingredient: ingredient?.substanceName || null,
-          strength: ingredient
-            ? `${ingredient.strength} ${ingredient.unit}`
-            : null,
-          dosage: dosage.trim() || null,
-          frequency: frequency.trim() || null,
-          instructions: instructions.trim() || null,
-          barcode: null,
-          gtin: null,
-          batch_number: batchNumber.trim() || null,
-          expiry_date: expiryDate || null,
-          status: "active",
-        });
+      const { data: savedMedicine, error: insertError } =
+        await supabase
+          .from("medicines")
+          .insert({
+            user_id: user.id,
+            name:
+              selectedMedicine["brand.brandName"] ||
+              selectedMedicine.medicineName,
+            active_ingredient: ingredient?.substanceName || null,
+            strength: ingredient
+              ? `${ingredient.strength} ${ingredient.unit}`
+              : null,
+            dosage: dosage.trim() || null,
+            frequency: frequency.trim() || null,
+            instructions: instructions.trim() || null,
+            barcode: null,
+            gtin: null,
+            batch_number: batchNumber.trim() || null,
+            expiry_date: expiryDate || null,
+            status: "active",
+          })
+          .select("id")
+          .single();
 
       if (insertError) {
         throw insertError;
       }
 
-      setSuccess("Medicine added successfully.");
+      if (!savedMedicine?.id) {
+        throw new Error(
+          "Medicine was saved, but its ID could not be retrieved."
+        );
+      }
 
-      setDosage("");
-      setFrequency("");
-      setInstructions("");
-      setBatchNumber("");
-      setExpiryDate("");
+      if (createSchedule) {
+        router.push(`/medicines/${savedMedicine.id}/schedule`);
+      } else {
+        router.push("/medicines");
+      }
+
+      router.refresh();
     } catch (error) {
-      console.error(error);
+      console.error("Error saving medicine:", error);
 
       setError(
         error instanceof Error
           ? error.message
-          : "Unable to save medicine."
+          : "Unable to save medicine. Please try again."
       );
     } finally {
       setSaving(false);
@@ -166,12 +191,13 @@ export default function AddMedicinePage() {
       <div className="mx-auto max-w-3xl">
         {!selectedMedicine ? (
           <>
-          <Link
-            href="/dashboard"
-            className="text-sm text-[#77746d] underline-offset-4 transition-colors hover:text-[#25231f] hover:underline"
+            <Link
+              href="/dashboard"
+              className="text-sm text-[#77746d] underline-offset-4 transition-colors hover:text-[#25231f] hover:underline"
             >
               ← Back to dashboard
-          </Link>
+            </Link>
+
             <div className="mb-10 mt-6">
               <p className="mb-2 text-sm font-medium text-[#68705f]">
                 PANACEA
@@ -192,20 +218,21 @@ export default function AddMedicinePage() {
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="e.g. Dolo 650"
+                required
                 className="min-h-12 flex-1 rounded-xl border border-[#d8d5ce] bg-white px-4 outline-none focus:border-[#777b69]"
               />
 
               <button
                 type="submit"
-                disabled={loading}
-                className="min-h-12 rounded-xl bg-[#30342d] px-6 font-medium text-white disabled:opacity-50"
+                disabled={loading || !query.trim()}
+                className="min-h-12 rounded-xl bg-[#30342d] px-6 font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {loading ? "Searching..." : "Search"}
               </button>
             </form>
 
             {error && (
-              <p className="mt-4 text-sm text-[#8a4b42]">
+              <p role="alert" className="mt-4 text-sm text-[#8a4b42]">
                 {error}
               </p>
             )}
@@ -229,7 +256,7 @@ export default function AddMedicinePage() {
                   {medicine.genericDetail?.composition?.map(
                     (ingredient, index) => (
                       <p
-                        key={index}
+                        key={`${ingredient.substanceName ?? "ingredient"}-${index}`}
                         className="mt-2 text-sm text-[#66645f]"
                       >
                         {ingredient.substanceName} —{" "}
@@ -258,7 +285,7 @@ export default function AddMedicinePage() {
                   <button
                     type="button"
                     onClick={() => selectMedicine(medicine)}
-                    className="mt-6 rounded-xl border border-[#30342d] px-5 py-2.5 text-sm font-medium"
+                    className="mt-6 rounded-xl border border-[#30342d] px-5 py-2.5 text-sm font-medium transition-colors hover:bg-[#f2f0e9]"
                   >
                     Select medicine
                   </button>
@@ -269,7 +296,14 @@ export default function AddMedicinePage() {
         ) : (
           <>
             <div className="mb-8">
-              <p className="mb-2 text-sm font-medium text-[#68705f]">
+              <Link
+                href="/dashboard"
+                className="text-sm text-[#77746d] underline-offset-4 transition-colors hover:text-[#25231f] hover:underline"
+              >
+                ← Back to dashboard
+              </Link>
+
+              <p className="mb-2 mt-6 text-sm font-medium text-[#68705f]">
                 PANACEA
               </p>
 
@@ -286,9 +320,7 @@ export default function AddMedicinePage() {
             <section className="rounded-2xl border border-[#dedbd3] bg-white p-6">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <p className="text-sm text-[#77746d]">
-                    Medicine
-                  </p>
+                  <p className="text-sm text-[#77746d]">Medicine</p>
 
                   <h2 className="mt-1 text-2xl font-semibold">
                     {selectedMedicine["brand.brandName"] ||
@@ -304,7 +336,8 @@ export default function AddMedicinePage() {
                 <button
                   type="button"
                   onClick={changeMedicine}
-                  className="text-sm font-medium text-[#68705f] underline underline-offset-4"
+                  disabled={saving}
+                  className="text-sm font-medium text-[#68705f] underline underline-offset-4 disabled:opacity-50"
                 >
                   Change
                 </button>
@@ -331,9 +364,7 @@ export default function AddMedicinePage() {
 
                 <p>
                   <strong>Manufacturer:</strong>{" "}
-                  {selectedMedicine[
-                    "manufacturer.manufacturerName"
-                  ] || "—"}
+                  {selectedMedicine["manufacturer.manufacturerName"] || "—"}
                 </p>
               </div>
             </section>
@@ -361,12 +392,11 @@ export default function AddMedicinePage() {
                     <input
                       id="dosage"
                       value={dosage}
-                      onChange={(event) =>
-                        setDosage(event.target.value)
-                      }
+                      onChange={(event) => setDosage(event.target.value)}
                       placeholder="e.g. 1 tablet"
                       required
-                      className="min-h-12 w-full rounded-xl border border-[#d8d5ce] bg-white px-4 outline-none focus:border-[#777b69]"
+                      disabled={saving}
+                      className="min-h-12 w-full rounded-xl border border-[#d8d5ce] bg-white px-4 outline-none focus:border-[#777b69] disabled:opacity-60"
                     />
                   </div>
 
@@ -381,12 +411,11 @@ export default function AddMedicinePage() {
                     <input
                       id="frequency"
                       value={frequency}
-                      onChange={(event) =>
-                        setFrequency(event.target.value)
-                      }
+                      onChange={(event) => setFrequency(event.target.value)}
                       placeholder="e.g. Twice a day"
                       required
-                      className="min-h-12 w-full rounded-xl border border-[#d8d5ce] bg-white px-4 outline-none focus:border-[#777b69]"
+                      disabled={saving}
+                      className="min-h-12 w-full rounded-xl border border-[#d8d5ce] bg-white px-4 outline-none focus:border-[#777b69] disabled:opacity-60"
                     />
                   </div>
 
@@ -406,16 +435,15 @@ export default function AddMedicinePage() {
                       }
                       placeholder="e.g. Take after food"
                       rows={3}
-                      className="w-full rounded-xl border border-[#d8d5ce] bg-white px-4 py-3 outline-none focus:border-[#777b69]"
+                      disabled={saving}
+                      className="w-full rounded-xl border border-[#d8d5ce] bg-white px-4 py-3 outline-none focus:border-[#777b69] disabled:opacity-60"
                     />
                   </div>
                 </div>
               </section>
 
               <section className="rounded-2xl border border-[#dedbd3] bg-white p-6">
-                <h2 className="text-lg font-semibold">
-                  Package details
-                </h2>
+                <h2 className="text-lg font-semibold">Package details</h2>
 
                 <p className="mt-1 text-sm text-[#77746d]">
                   Optional details from your medicine package.
@@ -437,7 +465,8 @@ export default function AddMedicinePage() {
                         setBatchNumber(event.target.value)
                       }
                       placeholder="e.g. ABC123"
-                      className="min-h-12 w-full rounded-xl border border-[#d8d5ce] bg-white px-4 outline-none focus:border-[#777b69]"
+                      disabled={saving}
+                      className="min-h-12 w-full rounded-xl border border-[#d8d5ce] bg-white px-4 outline-none focus:border-[#777b69] disabled:opacity-60"
                     />
                   </div>
 
@@ -453,34 +482,45 @@ export default function AddMedicinePage() {
                       id="expiryDate"
                       type="date"
                       value={expiryDate}
-                      onChange={(event) =>
-                        setExpiryDate(event.target.value)
-                      }
-                      className="min-h-12 w-full rounded-xl border border-[#d8d5ce] bg-white px-4 outline-none focus:border-[#777b69]"
+                      onChange={(event) => setExpiryDate(event.target.value)}
+                      disabled={saving}
+                      className="min-h-12 w-full rounded-xl border border-[#d8d5ce] bg-white px-4 outline-none focus:border-[#777b69] disabled:opacity-60"
                     />
                   </div>
                 </div>
               </section>
 
               {error && (
-                <p className="text-sm text-[#8a4b42]">
+                <p role="alert" className="text-sm text-[#8a4b42]">
                   {error}
                 </p>
               )}
 
               {success && (
-                <p className="text-sm text-[#4d6549]">
-                  {success}
-                </p>
+                <p className="text-sm text-[#4d6549]">{success}</p>
               )}
 
-              <button
-                type="submit"
-                disabled={saving}
-                className="min-h-12 w-full rounded-xl bg-[#30342d] px-6 font-medium text-white disabled:opacity-50"
-              >
-                {saving ? "Saving medicine..." : "Save medicine"}
-              </button>
+              <div className="space-y-3">
+                <button
+                  type="submit"
+                  name="next"
+                  value="schedule"
+                  disabled={saving}
+                  className="min-h-12 w-full rounded-xl bg-[#30342d] px-6 font-medium text-white transition-colors hover:bg-[#454a40] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {saving ? "Saving medicine..." : "Save & Create Schedule"}
+                </button>
+
+                <button
+                  type="submit"
+                  name="next"
+                  value="library"
+                  disabled={saving}
+                  className="min-h-12 w-full rounded-xl border border-[#d8d5ce] bg-white px-6 font-medium text-[#30342d] transition-colors hover:bg-[#f2f0e9] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {saving ? "Saving medicine..." : "Save Without Schedule"}
+                </button>
+              </div>
             </form>
           </>
         )}
