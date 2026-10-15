@@ -146,11 +146,12 @@ export default async function DashboardPage() {
       .maybeSingle(),
 
     supabase
-      .from("medicines")
-      .select("id, name, strength, dosage, expiry_date")
-      .eq("user_id", user.id)
-      .eq("status", "active")
-      .order("name"),
+     .from("medicines")
+     .select("id, name, strength, dosage, expiry_date")
+     .eq("user_id", user.id)
+     .eq("status", "active")
+     .is("deleted_at", null)
+     .order("name"),
 
     supabase
       .from("schedules")

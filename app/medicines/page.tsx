@@ -111,12 +111,16 @@ export default function MedicinesPage() {
 
       const { data, error: updateError } = await supabase
         .from("medicines")
-        .update({ status: "inactive" })
+        .update({
+          status: "inactive",
+         deleted_at: new Date().toISOString(),
+         })
         .eq("id", medicine.id)
         .eq("user_id", user.id)
         .eq("status", "active")
-        .select("id")
+        .select("id, status, deleted_at")
         .maybeSingle();
+        console.log("Delete medicine response:", data);
 
       if (updateError) {
         throw updateError;
