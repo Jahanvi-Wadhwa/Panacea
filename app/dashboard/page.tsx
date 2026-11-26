@@ -25,6 +25,7 @@ type Medicine = {
   strength: string | null;
   dosage: string | null;
   expiry_date: string | null;
+  deleted_at: string | null;
 };
 
 type Schedule = {
@@ -146,17 +147,17 @@ export default async function DashboardPage() {
       .maybeSingle(),
 
     supabase
-     .from("medicines")
-     .select("id, name, strength, dosage, expiry_date")
-     .eq("user_id", user.id)
-     .eq("status", "active")
-     .is("deleted_at", null)
-     .order("name"),
+      .from("medicines")
+      .select("id, name, strength, dosage, expiry_date, deleted_at")
+      .eq("user_id", user.id)
+      .eq("status", "active")
+      .is("deleted_at", null)
+      .order("name"),
 
     supabase
       .from("schedules")
       .select(
-        "id, medicine_id, dose, frequency, start_date, end_date, enabled, medicines(id, name, strength, dosage, expiry_date), schedule_times(id, time)",
+        "id, medicine_id, dose, frequency, start_date, end_date, enabled, medicines(id, name, strength, dosage, expiry_date, deleted_at), schedule_times(id, time)",
       )
       .eq("user_id", user.id)
       .eq("enabled", true)
@@ -182,9 +183,20 @@ export default async function DashboardPage() {
   const medicines = (medicinesData ?? []) as Medicine[];
   const doseLogs = (doseLogsData ?? []) as DoseLog[];
 
+  // Only include schedules belonging to non-deleted, non-expired medicines.
   const activeSchedules = ((schedulesData ?? []) as unknown as Schedule[])
-    .filter((schedule) => !schedule.end_date || schedule.end_date >= today)
-    .filter((schedule) => Boolean(schedule.medicines?.id));
+  .filter((schedule) => !schedule.end_date || schedule.end_date >= today)
+  .filter((schedule) => {
+    const medicine = schedule.medicines;
+
+    if (!medicine) return false;
+
+    return (
+      Boolean(medicine.id) &&
+      !medicine.deleted_at &&
+      (!medicine.expiry_date || medicine.expiry_date >= today)
+    );
+  });
 
   const todayDoses = activeSchedules
     .flatMap((schedule) => {
