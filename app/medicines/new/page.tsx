@@ -151,7 +151,9 @@ export default function AddMedicinePage() {
             gtin: null,
             batch_number: batchNumber.trim() || null,
             expiry_date: expiryDate || null,
-            status: "active",
+
+            // A medicine must have an enabled schedule before becoming active.
+            status: "inactive",
           })
           .select("id")
           .single();

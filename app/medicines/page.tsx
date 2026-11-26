@@ -17,6 +17,19 @@ type Medicine = {
   status: "active" | "inactive";
 };
 
+function getLocalDateString() {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
+function isExpired(expiryDate: string | null) {
+  return expiryDate !== null && expiryDate < getLocalDateString();
+}
+
 export default function MedicinesPage() {
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [loading, setLoading] = useState(true);
@@ -56,14 +69,14 @@ export default function MedicinesPage() {
           status
         `)
         .eq("user_id", user.id)
-        .eq("status", "active")
+        .is("deleted_at", null)
         .order("created_at", { ascending: false });
 
       if (medicinesError) {
         throw medicinesError;
       }
 
-      setMedicines(data ?? []);
+      setMedicines((data ?? []) as Medicine[]);
     } catch (err) {
       console.error(err);
 
@@ -93,6 +106,14 @@ export default function MedicinesPage() {
     });
   }
 
+  function getDisplayStatus(medicine: Medicine) {
+    if (isExpired(medicine.expiry_date)) {
+      return "inactive";
+    }
+
+    return medicine.status;
+  }
+
   async function deleteMedicine(medicine: Medicine) {
     setDeletingId(medicine.id);
     setConfirmingId(null);
@@ -113,14 +134,14 @@ export default function MedicinesPage() {
         .from("medicines")
         .update({
           status: "inactive",
-         deleted_at: new Date().toISOString(),
-         })
+          deleted_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        })
         .eq("id", medicine.id)
         .eq("user_id", user.id)
-        .eq("status", "active")
+        .is("deleted_at", null)
         .select("id, status, deleted_at")
         .maybeSingle();
-        console.log("Delete medicine response:", data);
 
       if (updateError) {
         throw updateError;
@@ -128,7 +149,7 @@ export default function MedicinesPage() {
 
       if (!data) {
         throw new Error(
-          "The medicine was not removed. Check your database permissions and whether it is still active."
+          "The medicine was not removed. Please refresh and try again."
         );
       }
 
@@ -137,7 +158,7 @@ export default function MedicinesPage() {
       );
 
       setNotice(
-        `${medicine.name} was removed from your active library.`
+        `${medicine.name} was removed from your medicine library.`
       );
     } catch (err) {
       console.error(err);
@@ -173,7 +194,7 @@ export default function MedicinesPage() {
             </h1>
 
             <p className="mt-3 max-w-xl text-[#66645f]">
-              Keep track of the medicines you are currently taking.
+              Keep track of your medicines, their schedules, and expiry dates.
             </p>
           </div>
 
@@ -238,135 +259,150 @@ export default function MedicinesPage() {
 
         {!loading && medicines.length > 0 && (
           <section className="grid gap-5 md:grid-cols-2">
-            {medicines.map((medicine) => (
-              <article
-                key={medicine.id}
-                className="rounded-2xl border border-[#dedbd3] bg-white p-6 transition hover:border-[#bdb9af] hover:shadow-sm"
-              >
-                <Link
-                  href={`/medicines/${medicine.id}`}
-                  className="block rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#68705f]"
+            {medicines.map((medicine) => {
+              const status = getDisplayStatus(medicine);
+              const isActive = status === "active";
+
+              return (
+                <article
+                  key={medicine.id}
+                  className="rounded-2xl border border-[#dedbd3] bg-white p-6 transition hover:border-[#bdb9af] hover:shadow-sm"
                 >
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
-                      <h2 className="text-xl font-semibold">
-                        {medicine.name}
-                      </h2>
+                  <Link
+                    href={`/medicines/${medicine.id}`}
+                    className="block rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#68705f]"
+                  >
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <h2 className="text-xl font-semibold">
+                          {medicine.name}
+                        </h2>
 
-                      <p className="mt-1 text-sm text-[#55534e]">
-                        {medicine.active_ingredient ||
-                          "Ingredient unavailable"}
-                        {medicine.strength
-                          ? ` · ${medicine.strength}`
-                          : ""}
-                      </p>
-                    </div>
+                        <p className="mt-1 text-sm text-[#55534e]">
+                          {medicine.active_ingredient ||
+                            "Ingredient unavailable"}
+                          {medicine.strength
+                            ? ` · ${medicine.strength}`
+                            : ""}
+                        </p>
+                      </div>
 
-                    <span className="rounded-full bg-[#eef0e9] px-3 py-1 text-xs font-medium text-[#59604f]">
-                      Active
-                    </span>
-                  </div>
-
-                  <div className="mt-6 space-y-3 border-t border-[#ebe8e0] pt-5 text-sm">
-                    <div className="flex justify-between gap-4">
-                      <span className="text-[#77746d]">Dosage</span>
-                      <span className="text-right font-medium">
-                        {medicine.dosage || "—"}
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-medium ${
+                          isActive
+                            ? "bg-[#eef0e9] text-[#59604f]"
+                            : "bg-[#f4e9e6] text-[#8a4b42]"
+                        }`}
+                      >
+                        {isActive ? "Active" : "Inactive"}
                       </span>
                     </div>
 
-                    <div className="flex justify-between gap-4">
-                      <span className="text-[#77746d]">Frequency</span>
-                      <span className="text-right font-medium">
-                        {medicine.frequency || "—"}
-                      </span>
-                    </div>
-
-                    <div className="flex justify-between gap-4">
-                      <span className="text-[#77746d]">Expiry</span>
-                      <span className="text-right font-medium">
-                        {formatExpiryDate(medicine.expiry_date)}
-                      </span>
-                    </div>
-
-                    {medicine.batch_number && (
+                    <div className="mt-6 space-y-3 border-t border-[#ebe8e0] pt-5 text-sm">
                       <div className="flex justify-between gap-4">
-                        <span className="text-[#77746d]">Batch</span>
+                        <span className="text-[#77746d]">Dosage</span>
                         <span className="text-right font-medium">
-                          {medicine.batch_number}
+                          {medicine.dosage || "—"}
                         </span>
+                      </div>
+
+                      <div className="flex justify-between gap-4">
+                        <span className="text-[#77746d]">Frequency</span>
+                        <span className="text-right font-medium">
+                          {medicine.frequency || "—"}
+                        </span>
+                      </div>
+
+                      <div className="flex justify-between gap-4">
+                        <span className="text-[#77746d]">Expiry</span>
+                        <span className="text-right font-medium">
+                          {formatExpiryDate(medicine.expiry_date)}
+                        </span>
+                      </div>
+
+                      {medicine.batch_number && (
+                        <div className="flex justify-between gap-4">
+                          <span className="text-[#77746d]">Batch</span>
+                          <span className="text-right font-medium">
+                            {medicine.batch_number}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {medicine.instructions && (
+                      <div className="mt-5 rounded-xl bg-[#f7f5f0] p-4">
+                        <p className="text-xs font-medium uppercase tracking-wide text-[#77746d]">
+                          Instructions
+                        </p>
+
+                        <p className="mt-1 text-sm leading-5 text-[#4f4d48]">
+                          {medicine.instructions}
+                        </p>
+                      </div>
+                    )}
+
+                    {isExpired(medicine.expiry_date) && (
+                      <p className="mt-4 text-xs font-medium text-[#a43e30]">
+                        This medicine has expired.
+                      </p>
+                    )}
+
+                    <div className="mt-5 text-xs font-medium text-[#68705f]">
+                      View medicine details →
+                    </div>
+                  </Link>
+
+                  <div className="mt-4 border-t border-[#ebe8e0] pt-4">
+                    {confirmingId !== medicine.id ? (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmingId(medicine.id)}
+                          disabled={deletingId !== null}
+                          className="rounded-lg border border-[#e1c8c3] px-4 py-2 text-sm font-medium text-[#8a4b42] transition hover:bg-[#fbf1ef] disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          Remove medicine
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="rounded-xl bg-[#faf5f2] p-4">
+                        <p className="text-sm font-medium text-[#8e3428]">
+                          Remove "{medicine.name}" from your Medicine Library?
+                        </p>
+
+                        <p className="mt-2 text-xs leading-5 text-[#77746d]">
+                          Its records will be retained. This medicine will no
+                          longer appear in your library.
+                        </p>
+
+                        <div className="mt-4 flex flex-wrap justify-end gap-3">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmingId(null)}
+                            disabled={deletingId !== null}
+                            className="rounded-lg border border-[#d8d5ce] px-4 py-2 text-sm font-medium text-[#55534e] transition hover:bg-white disabled:opacity-60"
+                          >
+                            Cancel
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void deleteMedicine(medicine)}
+                            disabled={deletingId !== null}
+                            className="rounded-lg bg-[#a43e30] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#873126] disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            {deletingId === medicine.id
+                              ? "Removing..."
+                              : "Yes, remove medicine"}
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
-
-                  {medicine.instructions && (
-                    <div className="mt-5 rounded-xl bg-[#f7f5f0] p-4">
-                      <p className="text-xs font-medium uppercase tracking-wide text-[#77746d]">
-                        Instructions
-                      </p>
-
-                      <p className="mt-1 text-sm leading-5 text-[#4f4d48]">
-                        {medicine.instructions}
-                      </p>
-                    </div>
-                  )}
-
-                  <div className="mt-5 text-xs font-medium text-[#68705f]">
-                    View medicine details →
-                  </div>
-                </Link>
-
-                {/* Inline removal confirmation */}
-                <div className="mt-4 border-t border-[#ebe8e0] pt-4">
-                  {confirmingId !== medicine.id ? (
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmingId(medicine.id)}
-                        disabled={deletingId !== null}
-                        className="rounded-lg border border-[#e1c8c3] px-4 py-2 text-sm font-medium text-[#8a4b42] transition hover:bg-[#fbf1ef] disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        Remove medicine
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="rounded-xl bg-[#faf5f2] p-4">
-                      <p className="text-sm font-medium text-[#8e3428]">
-                        Remove "{medicine.name}" from your active Medicine
-                        Library?
-                      </p>
-
-                      <p className="mt-2 text-xs leading-5 text-[#77746d]">
-                        Its records will be retained. This medicine will no
-                        longer appear in your active library.
-                      </p>
-
-                      <div className="mt-4 flex flex-wrap justify-end gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setConfirmingId(null)}
-                          disabled={deletingId !== null}
-                          className="rounded-lg border border-[#d8d5ce] px-4 py-2 text-sm font-medium text-[#55534e] transition hover:bg-white disabled:opacity-60"
-                        >
-                          Cancel
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => void deleteMedicine(medicine)}
-                          disabled={deletingId !== null}
-                          className="rounded-lg bg-[#a43e30] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#873126] disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                          {deletingId === medicine.id
-                            ? "Removing..."
-                            : "Yes, remove medicine"}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </section>
         )}
 
